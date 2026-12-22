@@ -135,6 +135,8 @@ struct ParsedCli {
     actions: Vec<CliAction>,
     focus: bool,
     background: bool,
+    hide: bool,
+    quit: bool,
 }
 
 fn parse_cli_args(args: impl IntoIterator<Item = String>) -> ParsedCli {
@@ -181,6 +183,12 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> ParsedCli {
             }
             "--open" => {
                 parsed.focus = true;
+            }
+            "--hide" => {
+                parsed.hide = true;
+            }
+            "--quit" | "--exit" => {
+                parsed.quit = true;
             }
             "--background" => {
                 parsed.background = true;
@@ -505,6 +513,12 @@ fn focus_main_window(app: &AppHandle) {
     }
 }
 
+fn hide_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+}
+
 fn send_bridge_event(inner: &Arc<Inner>, payload: Value) {
     let script = format!(
         "window.__protonMailWebBridge && window.__protonMailWebBridge.receive({});",
@@ -541,8 +555,15 @@ fn send_cli_action(inner: &Arc<Inner>, action: &CliAction) {
 }
 
 fn dispatch_cli(inner: &Arc<Inner>, parsed: ParsedCli) {
+    if parsed.quit {
+        inner.app.exit(0);
+        return;
+    }
     if parsed.focus {
         focus_main_window(&inner.app);
+    }
+    if parsed.hide {
+        hide_main_window(&inner.app);
     }
     if parsed.actions.is_empty() {
         return;
@@ -702,7 +723,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let mut parsed = parse_cli_args(argv.into_iter().skip(1));
-            if parsed.actions.is_empty() && !parsed.focus && !parsed.background {
+            if parsed.actions.is_empty()
+                && !parsed.focus
+                && !parsed.background
+                && !parsed.hide
+                && !parsed.quit
+            {
                 parsed.focus = true;
             }
             if let Some(inner) = app.try_state::<Arc<Inner>>() {
@@ -806,7 +832,7 @@ fn main() {
                 register_bridge(platform, inner_for_bridge, start_url_for_bridge);
             })?;
 
-            if !initial.actions.is_empty() || initial.focus {
+            if !initial.actions.is_empty() || initial.focus || initial.hide || initial.quit {
                 dispatch_cli(&inner, initial);
             }
 
