@@ -67,6 +67,26 @@
     }
   }
 
+  function requestUrl(input) {
+    if (typeof input === 'string') {
+      return input;
+    }
+    if (!input) {
+      return '';
+    }
+    if (typeof input.url === 'string') {
+      return input.url;
+    }
+    if (typeof input.href === 'string') {
+      return input.href;
+    }
+    try {
+      return String(input);
+    } catch (_error) {
+      return '';
+    }
+  }
+
   function isApiUrl(rawUrl) {
     try {
       const value = String(rawUrl || '');
@@ -171,7 +191,7 @@
   if (nativeFetch) {
     window.fetch = function (input, init) {
       try {
-        const url = typeof input === 'string' ? input : input && input.url;
+        const url = requestUrl(input);
         if (isApiUrl(url)) {
           if (init && init.headers) {
             captureAuthHeaders(init.headers);
