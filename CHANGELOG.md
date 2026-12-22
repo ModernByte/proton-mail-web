@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 — 2026-12-22
+
+### Added
+- include all supplied desktop social preview asset formats (PNG, WebP, JPEG)
+  and show the preview in the README.
+
 ## 0.2.3 — 2026-12-22
 
 ### Changed
