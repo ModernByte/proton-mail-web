@@ -23,6 +23,13 @@ use webkit2gtk::{
     WebViewExt,
 };
 
+macro_rules! elog {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 const START_URL: &str = "https://mail.proton.me";
 const BRIDGE_HANDLER: &str = "protonMail";
 const APP_ID: &str = "proton-mail-web";
@@ -448,7 +455,7 @@ fn show_notification(inner: &Arc<Inner>, client_id: String, title: String, body:
                 });
         }
         Err(error) => {
-            eprintln!("[proton-mail-web] не удалось показать уведомление: {error}");
+            elog!("[proton-mail-web] не удалось показать уведомление: {error}");
         }
     }
 }
@@ -477,7 +484,7 @@ fn close_notification(inner: &Arc<Inner>, client_id: &str) {
     });
     if let Err(error) = result {
         // Уведомление могло уже закрыться после действия пользователя.
-        eprintln!("[proton-mail-web] CloseNotification({dbus_id}): {error}");
+        elog!("[proton-mail-web] CloseNotification({dbus_id}): {error}");
     }
 }
 
@@ -498,7 +505,7 @@ fn spawn_worker(rx: Receiver<WorkerEvent>, inner: Arc<Inner>) {
                     }
                     WorkerEvent::Snapshot(value) => {
                         if let Err(error) = write_snapshot(&inner.snapshot_path, &value) {
-                            eprintln!("[proton-mail-web] запись снимка входящих: {error}");
+                            elog!("[proton-mail-web] запись снимка входящих: {error}");
                         }
                     }
                 }
@@ -529,7 +536,7 @@ fn send_bridge_event(inner: &Arc<Inner>, payload: Value) {
     );
     if let Some(window) = inner.app.get_webview_window("main") {
         if let Err(error) = window.eval(script) {
-            eprintln!("[proton-mail-web] eval: {error}");
+            elog!("[proton-mail-web] eval: {error}");
         }
     }
 }
@@ -595,7 +602,7 @@ fn handle_ready(inner: &Arc<Inner>) {
     if inner.ready.swap(true, Ordering::SeqCst) {
         return;
     }
-    eprintln!("[proton-mail-web] page bridge ready");
+    elog!("[proton-mail-web] page bridge ready");
     let pending: Vec<CliAction> = match inner.pending.lock() {
         Ok(mut queue) => queue.drain(..).collect(),
         Err(_) => Vec::new(),
@@ -653,7 +660,7 @@ fn handle_bridge_message(inner: &Arc<Inner>, message: &Value) {
         "log" => {
             let text = as_string(message, "message", 400);
             if !text.is_empty() {
-                eprintln!("[proton-mail-web:page] {text}");
+                elog!("[proton-mail-web:page] {text}");
             }
         }
         _ => {}
@@ -686,12 +693,12 @@ fn register_bridge(
 ) {
     let webview = webview.inner();
     let Some(manager) = webview.user_content_manager() else {
-        eprintln!("[proton-mail-web] нет UserContentManager у WebView");
+        elog!("[proton-mail-web] нет UserContentManager у WebView");
         return;
     };
     replace_scripts(&manager, include_str!("../ui/bridge.js"));
     if !manager.register_script_message_handler(BRIDGE_HANDLER) {
-        eprintln!("[proton-mail-web] не удалось зарегистрировать обработчик {BRIDGE_HANDLER}");
+        elog!("[proton-mail-web] не удалось зарегистрировать обработчик {BRIDGE_HANDLER}");
         return;
     }
     manager.connect_script_message_received(Some(BRIDGE_HANDLER), move |_manager, result| {
@@ -714,7 +721,7 @@ fn register_bridge(
 fn prepare_child_webview(webview: tauri::webview::PlatformWebview, url: Url) {
     let webview = webview.inner();
     let Some(manager) = webview.user_content_manager() else {
-        eprintln!("[proton-mail-web] нет UserContentManager у дочернего WebView");
+        elog!("[proton-mail-web] нет UserContentManager у дочернего WebView");
         return;
     };
     replace_scripts(
@@ -1024,14 +1031,14 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
             let socket_path = runtime_socket_path();
             if let Some(dir) = socket_path.parent() {
                 if let Err(error) = fs::create_dir_all(dir) {
-                    eprintln!(
+                    elog!(
                         "[proton-mail-web] IPC: не удалось создать каталог {}: {error}",
                         dir.display()
                     );
                     return;
                 }
                 if let Err(error) = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)) {
-                    eprintln!(
+                    elog!(
                         "[proton-mail-web] IPC: не удалось выставить права на {}: {error}",
                         dir.display()
                     );
@@ -1040,7 +1047,7 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
             }
             if let Ok(metadata) = fs::symlink_metadata(&socket_path) {
                 if !metadata.file_type().is_socket() {
-                    eprintln!(
+                    elog!(
                         "[proton-mail-web] IPC: {} существует и не является сокетом",
                         socket_path.display()
                     );
@@ -1048,7 +1055,7 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
                 }
                 match UnixStream::connect(&socket_path) {
                     Ok(_) => {
-                        eprintln!(
+                        elog!(
                             "[proton-mail-web] IPC: активный runtime уже слушает {}",
                             socket_path.display()
                         );
@@ -1062,7 +1069,7 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
             let listener = match UnixListener::bind(&socket_path) {
                 Ok(listener) => listener,
                 Err(error) => {
-                    eprintln!(
+                    elog!(
                         "[proton-mail-web] IPC: bind {}: {error}",
                         socket_path.display()
                     );
@@ -1070,10 +1077,10 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
                 }
             };
             if let Err(error) = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600)) {
-                eprintln!("[proton-mail-web] IPC: chmod socket: {error}");
+                elog!("[proton-mail-web] IPC: chmod socket: {error}");
                 return;
             }
-            eprintln!("[proton-mail-web] IPC listening on {}", socket_path.display());
+            elog!("[proton-mail-web] IPC listening on {}", socket_path.display());
             for connection in listener.incoming() {
                 match connection {
                     Ok(stream) => {
@@ -1082,7 +1089,7 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
                             .name("proton-mail-ipc-conn".into())
                             .spawn(move || handle_ipc_connection(inner, stream));
                     }
-                    Err(error) => eprintln!("[proton-mail-web] IPC accept: {error}"),
+                    Err(error) => elog!("[proton-mail-web] IPC accept: {error}"),
                 }
             }
         });
@@ -1250,12 +1257,12 @@ fn emit_ipc_response(output: CliOutput, method: &str, response: &Value) {
         }
         CliOutput::Silent => {
             if !ok {
-                eprintln!("proton-mail-web: {}", format_ipc_error(response));
+                elog!("proton-mail-web: {}", format_ipc_error(response));
             }
         }
         CliOutput::Human => {
             if !ok {
-                eprintln!("proton-mail-web: {}", format_ipc_error(response));
+                elog!("proton-mail-web: {}", format_ipc_error(response));
                 return;
             }
             let null = Value::Null;
@@ -1357,7 +1364,7 @@ fn handle_service_start() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
-        eprintln!("proton-mail-web: не удалось определить путь к бинарнику");
+        elog!("proton-mail-web: не удалось определить путь к бинарнику");
         std::process::exit(1);
     };
     let spawned = Command::new("setsid")
@@ -1385,11 +1392,11 @@ fn handle_service_start() {
                 }
                 thread::sleep(Duration::from_millis(100));
             }
-            eprintln!("proton-mail-web: runtime did not open IPC socket in time");
+            elog!("proton-mail-web: runtime did not open IPC socket in time");
             std::process::exit(1);
         }
         Err(error) => {
-            eprintln!("proton-mail-web: failed to start runtime: {error}");
+            elog!("proton-mail-web: failed to start runtime: {error}");
             std::process::exit(1);
         }
     }
@@ -1498,7 +1505,7 @@ fn main() {
                                 .with_webview(move |platform| prepare_child_webview(platform, child_url))
                                 .is_err()
                             {
-                                eprintln!("[proton-mail-web] не удалось подготовить дочерний WebView");
+                                elog!("[proton-mail-web] не удалось подготовить дочерний WebView");
                             }
                             NewWindowResponse::Create { window }
                         }
