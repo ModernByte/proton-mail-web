@@ -134,6 +134,7 @@ enum CliAction {
 struct ParsedCli {
     actions: Vec<CliAction>,
     focus: bool,
+    background: bool,
 }
 
 fn parse_cli_args(args: impl IntoIterator<Item = String>) -> ParsedCli {
@@ -180,6 +181,9 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> ParsedCli {
             }
             "--open" => {
                 parsed.focus = true;
+            }
+            "--background" => {
+                parsed.background = true;
             }
             _ => {}
         }
@@ -698,7 +702,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let mut parsed = parse_cli_args(argv.into_iter().skip(1));
-            if parsed.actions.is_empty() && !parsed.focus {
+            if parsed.actions.is_empty() && !parsed.focus && !parsed.background {
                 parsed.focus = true;
             }
             if let Some(inner) = app.try_state::<Arc<Inner>>() {
@@ -726,6 +730,7 @@ fn main() {
             let app_handle = app.handle().clone();
             let start_url: Url = START_URL.parse().expect("valid start url");
             let blank_url: Url = "about:blank".parse().expect("valid blank url");
+            let initial = parse_cli_args(std::env::args().skip(1));
 
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(blank_url.clone()))
                 .title("Proton Mail")
@@ -734,6 +739,7 @@ fn main() {
                 .data_directory(webkit_dir)
                 .enable_clipboard_access()
                 .zoom_hotkeys_enabled(true)
+                .visible(!initial.background)
                 .on_navigation(|url| {
                     if is_internal(url) {
                         true
@@ -784,14 +790,23 @@ fn main() {
                 })
                 .build()?;
 
+            // Фоновый runtime не завершается при закрытии окна: окно
+            // скрывается, WebView и синхронизация продолжают работать.
+            let window_for_close = window.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window_for_close.hide();
+                }
+            });
+
             let inner_for_bridge = inner.clone();
             let start_url_for_bridge = start_url;
             window.with_webview(move |platform| {
                 register_bridge(platform, inner_for_bridge, start_url_for_bridge);
             })?;
 
-            let initial = parse_cli_args(std::env::args().skip(1));
-            if !initial.actions.is_empty() {
+            if !initial.actions.is_empty() || initial.focus {
                 dispatch_cli(&inner, initial);
             }
 
