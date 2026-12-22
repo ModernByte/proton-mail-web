@@ -1,6 +1,6 @@
 [Unit]
 Description=Proton Mail Background Runtime
-Documentation=https://github.com/code-warlord-dev/proton-mail-web
+Documentation=https://github.com/ModernByte/proton-mail-web
 After=graphical-session.target
 PartOf=graphical-session.target
 

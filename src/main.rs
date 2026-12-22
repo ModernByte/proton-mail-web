@@ -36,8 +36,8 @@ const APP_ID: &str = "proton-mail-web";
 const NOTIFICATION_TIMEOUT_MS: u32 = 15_000;
 const MAX_SNAPSHOT_MESSAGES: usize = 50;
 
-/// Домены, которые открываются внутри окна. Всё остальное (ссылки в письмах)
-/// уходит в системный браузер.
+/// Domains opened inside the window. Everything else (links in emails) goes
+/// to the system browser.
 const INTERNAL_DOMAINS: &[&str] = &[
     "proton.me",
     "protonmail.com",
@@ -125,7 +125,7 @@ fn download_destination(suggested: &Path, url: &Url) -> PathBuf {
     unique_path(&dir, &file_name)
 }
 
-// ── CLI-действия (вызываются из панели Noctalia) ────────────────────────────
+// ── CLI actions (invoked by the Noctalia panel) ─────────────────────────────
 
 #[derive(Debug, Clone)]
 enum CliAction {
@@ -208,7 +208,7 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> ParsedCli {
     parsed
 }
 
-// ── Фоновый воркер: D-Bus-уведомления и снимок входящих ────────────────────
+// ── Background worker: D-Bus notifications and inbox snapshot ───────────────
 
 enum WorkerEvent {
     Notify {
@@ -228,7 +228,7 @@ struct Inner {
     tx: Sender<WorkerEvent>,
     ready: AtomicBool,
     pending: Mutex<VecDeque<CliAction>>,
-    /// clientId из JS → D-Bus id уведомления.
+    /// JS clientId → D-Bus notification id.
     notifications: Mutex<HashMap<String, u32>>,
     snapshot_path: PathBuf,
     last_snapshot: Mutex<Option<Value>>,
@@ -363,7 +363,7 @@ fn show_notification(inner: &Arc<Inner>, client_id: String, title: String, body:
         title
     };
     let body = if body.trim().is_empty() {
-        "Новое письмо".to_string()
+        "New message".to_string()
     } else {
         body
     };
@@ -378,11 +378,11 @@ fn show_notification(inner: &Arc<Inner>, client_id: String, title: String, body:
         .hint(Hint::Category("email.arrived".to_string()))
         .urgency(Urgency::Normal)
         .timeout(Timeout::Milliseconds(NOTIFICATION_TIMEOUT_MS))
-        // Невидимая кнопка по умолчанию: клик по телу уведомления открывает
-        // письмо в приложении. Две видимые кнопки рисует Noctalia.
-        .action("default", "Открыть письмо")
-        .action("open-in-app", "Открыть в приложении")
-        .action("mark-read", "Прочитано");
+        // Invisible default button: clicking the notification body opens the
+        // message in the app. Noctalia renders the two visible buttons.
+        .action("default", "Open message")
+        .action("open-in-app", "Open in app")
+        .action("mark-read", "Mark as read");
 
     match notification.show() {
         Ok(handle) => {
@@ -455,7 +455,7 @@ fn show_notification(inner: &Arc<Inner>, client_id: String, title: String, body:
                 });
         }
         Err(error) => {
-            elog!("[proton-mail-web] не удалось показать уведомление: {error}");
+            elog!("[proton-mail-web] failed to show notification: {error}");
         }
     }
 }
@@ -483,7 +483,7 @@ fn close_notification(inner: &Arc<Inner>, client_id: &str) {
             .await
     });
     if let Err(error) = result {
-        // Уведомление могло уже закрыться после действия пользователя.
+        // The notification may already be closed after a user action.
         elog!("[proton-mail-web] CloseNotification({dbus_id}): {error}");
     }
 }
@@ -505,7 +505,7 @@ fn spawn_worker(rx: Receiver<WorkerEvent>, inner: Arc<Inner>) {
                     }
                     WorkerEvent::Snapshot(value) => {
                         if let Err(error) = write_snapshot(&inner.snapshot_path, &value) {
-                            elog!("[proton-mail-web] запись снимка входящих: {error}");
+                            elog!("failed to write inbox snapshot: {error}");
                         }
                     }
                 }
@@ -513,7 +513,7 @@ fn spawn_worker(rx: Receiver<WorkerEvent>, inner: Arc<Inner>) {
         });
 }
 
-// ── Мост Rust ↔ JS ─────────────────────────────────────────────────────────
+// ── Rust ↔ JS bridge ────────────────────────────────────────────────────────
 
 fn focus_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -693,12 +693,12 @@ fn register_bridge(
 ) {
     let webview = webview.inner();
     let Some(manager) = webview.user_content_manager() else {
-        elog!("[proton-mail-web] нет UserContentManager у WebView");
+        elog!("[proton-mail-web] WebView has no UserContentManager");
         return;
     };
     replace_scripts(&manager, include_str!("../ui/bridge.js"));
     if !manager.register_script_message_handler(BRIDGE_HANDLER) {
-        elog!("[proton-mail-web] не удалось зарегистрировать обработчик {BRIDGE_HANDLER}");
+        elog!("[proton-mail-web] failed to register handler {BRIDGE_HANDLER}");
         return;
     }
     manager.connect_script_message_received(Some(BRIDGE_HANDLER), move |_manager, result| {
@@ -721,7 +721,7 @@ fn register_bridge(
 fn prepare_child_webview(webview: tauri::webview::PlatformWebview, url: Url) {
     let webview = webview.inner();
     let Some(manager) = webview.user_content_manager() else {
-        elog!("[proton-mail-web] нет UserContentManager у дочернего WebView");
+        elog!("[proton-mail-web] child WebView has no UserContentManager");
         return;
     };
     replace_scripts(
@@ -731,7 +731,7 @@ fn prepare_child_webview(webview: tauri::webview::PlatformWebview, url: Url) {
     webview.load_uri(url.as_str());
 }
 
-// ── Локальный IPC (Unix Domain Socket, JSON Lines) ──────────────────────────
+// ── Local IPC (Unix Domain Socket, JSON Lines) ──────────────────────────────
 
 fn runtime_socket_path() -> PathBuf {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
@@ -1032,14 +1032,14 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
             if let Some(dir) = socket_path.parent() {
                 if let Err(error) = fs::create_dir_all(dir) {
                     elog!(
-                        "[proton-mail-web] IPC: не удалось создать каталог {}: {error}",
+                        "failed to create IPC directory {}: {error}",
                         dir.display()
                     );
                     return;
                 }
                 if let Err(error) = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)) {
                     elog!(
-                        "[proton-mail-web] IPC: не удалось выставить права на {}: {error}",
+                        "failed to set IPC directory permissions on {}: {error}",
                         dir.display()
                     );
                     return;
@@ -1048,7 +1048,7 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
             if let Ok(metadata) = fs::symlink_metadata(&socket_path) {
                 if !metadata.file_type().is_socket() {
                     elog!(
-                        "[proton-mail-web] IPC: {} существует и не является сокетом",
+                        "IPC path {} exists and is not a socket",
                         socket_path.display()
                     );
                     return;
@@ -1056,7 +1056,7 @@ fn spawn_ipc_server(inner: Arc<Inner>) {
                 match UnixStream::connect(&socket_path) {
                     Ok(_) => {
                         elog!(
-                            "[proton-mail-web] IPC: активный runtime уже слушает {}",
+                            "IPC: an active runtime is already listening on {}",
                             socket_path.display()
                         );
                         return;
@@ -1364,7 +1364,7 @@ fn handle_service_start() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
-        elog!("proton-mail-web: не удалось определить путь к бинарнику");
+        elog!("proton-mail-web: failed to determine the binary path");
         std::process::exit(1);
     };
     let spawned = Command::new("setsid")
@@ -1505,7 +1505,7 @@ fn main() {
                                 .with_webview(move |platform| prepare_child_webview(platform, child_url))
                                 .is_err()
                             {
-                                elog!("[proton-mail-web] не удалось подготовить дочерний WebView");
+                                elog!("[proton-mail-web] failed to prepare child WebView");
                             }
                             NewWindowResponse::Create { window }
                         }
@@ -1524,8 +1524,8 @@ fn main() {
                 })
                 .build()?;
 
-            // Фоновый runtime не завершается при закрытии окна: окно
-            // скрывается, WebView и синхронизация продолжают работать.
+            // The background runtime does not exit when the window is closed:
+            // the window is hidden and the WebView and synchronization keep running.
             let window_for_close = window.clone();
             window.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {

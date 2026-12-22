@@ -1,8 +1,10 @@
 [package]
 name = "proton-mail-web"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
-description = "Proton Mail в отдельном окне (Tauri + WebKitGTK) с системными уведомлениями"
+description = "Proton Mail web wrapper for Linux built with Tauri 2 and WebKitGTK with desktop notifications"
+authors = ["Modern Byte"]
+repository = "https://github.com/ModernByte/proton-mail-web"
 license = "MIT"
 
 [build-dependencies]

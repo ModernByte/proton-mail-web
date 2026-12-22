@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Proton Mail
-GenericName=Почта
-Comment=Proton Mail в отдельном окне (Tauri/WebKitGTK)
+GenericName=Email
+Comment=Proton Mail in a separate window (Tauri/WebKitGTK)
 Exec=proton-mail-web %U
 Icon=proton-mail-web
 Terminal=false

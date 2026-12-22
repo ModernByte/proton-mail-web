@@ -605,7 +605,7 @@
   // Proton calls new Notification(title, { tag, body, icon, onClick }) and then
   // installs onclick/onclose handlers. We forward each notification to the Rust
   // side over WebKit's script message handler, where it becomes a system toast
-  // with "Открыть в приложении" and "Прочитано" actions.
+  // with "Open in app" and "Mark as read" actions.
   class ProtonWebNotification {
     constructor(title, options) {
       const opts = options && typeof options === 'object' ? options : {};
@@ -777,7 +777,7 @@
         notification.__emit('click', { type: 'click', target: notification });
         return;
       }
-      // Страница перезагрузилась, а уведомление осталось в истории Noctalia.
+      // The page reloaded while the notification remained in Noctalia history.
       if (target && target.indexOf('grouped-notification') !== 0) {
         const found = lastMessages.find((item) => item.id === target);
         queueOpenMessage(

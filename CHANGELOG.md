@@ -1,33 +1,41 @@
 # Changelog
 
+## 0.2.3 — 2026-12-22
+
+### Changed
+- Migrated the project to the ModernByte organization and updated repository,
+  badge, release, and installation links.
+- Translated user-facing documentation, metadata, and strings to English.
+- Removed the internal architecture planning document from the repository.
+
 ## 0.2.2 — 2026-12-22
 
 ### Fixed
-- `unreadCount`/`totalCount` берутся из Inbox (`LabelID=0`) без суммирования
-  чужих меток (вместо 99+ теперь корректное число непрочитанных);
-- запись в stderr больше не роняет процесс при закрытом pipe — запуск
-  приложения из панели Noctalia больше не приводит к белому окну и выходу.
+- `unreadCount`/`totalCount` are taken from Inbox (`LabelID=0`) without
+  summing unrelated labels (correct unread count instead of 99+).
+- Writing to stderr no longer crashes the process when the pipe is closed —
+  launching the app from the Noctalia panel no longer opens a white window and
+  exits.
 
 ## 0.2.1 — 2026-12-22
 
 ### Fixed
-- пример установки с `VERSION`/`PREFIX` в README: переменные передаются
-  в `bash`, а не в `curl`.
+- README installation example with `VERSION`/`PREFIX`: variables are passed to
+  `bash`, not `curl`.
 
 ## 0.2.0 — 2026-12-22
 
 ### Added
-- фоновый runtime: `--background`, `--hide`, `--quit`/`--exit`;
+- background runtime: `--background`, `--hide`, `--quit`/`--exit`;
 - systemd user unit `contrib/systemd/user/proton-mail-web.service`;
-- локальный Unix Domain Socket IPC (JSON Lines v1) и CLI-клиент:
+- local Unix Domain Socket IPC (JSON Lines v1) and CLI client:
   `status`, `inbox`, `service status|start|stop`;
-- команда `--version`;
-- установка одной строкой через `install.sh`, CI и бейджи в README;
-- RFC-001 по архитектуре фонового runtime.
+- `--version` command;
+- one-line installation through `install.sh`, CI, and README badges.
 
 ### Fixed
-- вход Proton в Tauri: `window.isTauri` больше не приводит к нативному
-  `ChildClientID` и ошибке `Invalid selector`;
-- захват auth-заголовков для запросов `fetch(URL)`;
-- путь snapshot учитывает `XDG_DATA_HOME`;
-- обработка `unloading` сбрасывает готовность JS-моста.
+- Proton sign-in in Tauri: `window.isTauri` no longer selects the native
+  `ChildClientID` and the `Invalid selector` error;
+- capture of auth headers for `fetch(URL)` requests;
+- snapshot path respects `XDG_DATA_HOME`;
+- handling `unloading` resets the JS bridge readiness.

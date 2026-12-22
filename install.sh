@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Установка Proton Mail Web одной строкой:
-#   curl -fsSL https://raw.githubusercontent.com/code-warlord-dev/proton-mail-web/main/install.sh | bash
+# One-line installation of Proton Mail Web:
+#   curl -fsSL https://raw.githubusercontent.com/ModernByte/proton-mail-web/main/install.sh | bash
 set -euo pipefail
 
-REPO="code-warlord-dev/proton-mail-web"
+REPO="ModernByte/proton-mail-web"
 PREFIX="${PREFIX:-$HOME/.local}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 BUILD_DIR="${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/proton-mail-web-build}"
@@ -21,7 +21,7 @@ escalate() {
     elif have sudo; then
         sudo "$@"
     else
-        die "нужны права root для установки зависимостей: $*"
+        die "root privileges are required to install dependencies: $*"
     fi
 }
 
@@ -37,23 +37,23 @@ install_deps_debian() {
 
 ensure_deps() {
     if ! have cargo; then
-        log "cargo не найден, устанавливаю зависимости"
+        log "cargo not found; installing dependencies"
         if have pacman; then
             install_deps_arch
         elif have apt-get; then
             install_deps_debian
         else
-            die "cargo не найден; установите rust и webkit2gtk-4.1/gtk3"
+            die "cargo not found; install rust and webkit2gtk-4.1/gtk3"
         fi
     fi
     if ! have pkg-config || ! pkg-config --exists webkit2gtk-4.1 || ! pkg-config --exists gtk+-3.0; then
-        log "Устанавливаю системные зависимости WebKitGTK/GTK3"
+        log "Installing WebKitGTK/GTK3 system dependencies"
         if have pacman; then
             install_deps_arch
         elif have apt-get; then
             install_deps_debian
         else
-            die "нужны webkit2gtk-4.1 и gtk3 (pkg-config)"
+            die "webkit2gtk-4.1 and gtk3 (pkg-config) are required"
         fi
     fi
 }
@@ -72,8 +72,8 @@ resolve_version() {
     fi
 }
 
-have curl || die "нужен curl"
-have tar || die "нужен tar"
+have curl || die "curl is required"
+have tar || die "tar is required"
 ensure_deps
 resolve_version
 
@@ -89,17 +89,17 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-log "Загрузка $REPO ($REF)"
+log "Downloading $REPO ($REF)"
 curl -fsSL "$ARCHIVE_URL" | tar -xz -C "$TMP_DIR"
 SRC_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n1)"
-[[ -n "$SRC_DIR" && -f "$SRC_DIR/Cargo.toml" ]] || die "не удалось распаковать архив"
+[[ -n "$SRC_DIR" && -f "$SRC_DIR/Cargo.toml" ]] || die "failed to extract archive"
 
-log "Сборка release (кэш: $BUILD_DIR)"
+log "Building release (cache: $BUILD_DIR)"
 CARGO_TARGET_DIR="$BUILD_DIR" cargo build --release --locked --manifest-path "$SRC_DIR/Cargo.toml"
 BIN="$BUILD_DIR/release/proton-mail-web"
-[[ -x "$BIN" ]] || die "бинарник не собран: $BIN"
+[[ -x "$BIN" ]] || die "binary was not built: $BIN"
 
-log "Установка в $PREFIX"
+log "Installing to $PREFIX"
 install -Dm755 "$BIN" "$PREFIX/bin/proton-mail-web"
 install -Dm644 "$SRC_DIR/proton-mail-web.desktop" "$DATA_HOME/applications/proton-mail-web.desktop"
 install -Dm644 "$SRC_DIR/icons/proton-mail.svg" "$DATA_HOME/icons/hicolor/scalable/apps/proton-mail-web.svg"
@@ -118,7 +118,7 @@ if have gtk-update-icon-cache; then
 fi
 
 "$PREFIX/bin/proton-mail-web" --version
-log "Готово: $PREFIX/bin/proton-mail-web"
+log "Done: $PREFIX/bin/proton-mail-web"
 if [[ ":$PATH:" != *":$PREFIX/bin:"* ]]; then
-    log "Добавьте $PREFIX/bin в PATH"
+    log "Add $PREFIX/bin to PATH"
 fi
