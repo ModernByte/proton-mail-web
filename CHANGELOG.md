@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.2.0 — 2026-12-22
+
+### Added
+- фоновый runtime: `--background`, `--hide`, `--quit`/`--exit`;
+- systemd user unit `contrib/systemd/user/proton-mail-web.service`;
+- локальный Unix Domain Socket IPC (JSON Lines v1) и CLI-клиент:
+  `status`, `inbox`, `service status|start|stop`;
+- команда `--version`;
+- установка одной строкой через `install.sh`, CI и бейджи в README;
+- RFC-001 по архитектуре фонового runtime.
+
+### Fixed
+- вход Proton в Tauri: `window.isTauri` больше не приводит к нативному
+  `ChildClientID` и ошибке `Invalid selector`;
+- захват auth-заголовков для запросов `fetch(URL)`;
+- путь snapshot учитывает `XDG_DATA_HOME`;
+- обработка `unloading` сбрасывает готовность JS-моста.

@@ -1,5 +1,9 @@
 # Proton Mail Web
 
+[![Version](https://img.shields.io/github/v/release/code-warlord-dev/proton-mail-web?label=version)](https://github.com/code-warlord-dev/proton-mail-web/releases)
+[![CI](https://github.com/code-warlord-dev/proton-mail-web/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/code-warlord-dev/proton-mail-web/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/code-warlord-dev/proton-mail-web)](LICENSE)
+
 Бесплатная нативная обёртка веб-версии [Proton Mail](https://mail.proton.me)
 на Tauri 2 + системный WebKitGTK (без Chromium/Electron). Вместо платного
 официального десктоп-клиента Proton Mail для Linux открывает веб-клиент в
@@ -24,6 +28,7 @@
   а не завершает процесс — синхронизация и снимок продолжают работать;
 - фоновый запуск без видимого окна: `proton-mail-web --background`
   (окно можно показать позже командой `--open`);
+- локальный Unix-сокет IPC для CLI и внешних клиентов (см. раздел IPC);
 - перехват `window.Notification` из веб-клиента и показ системных
   уведомлений через D-Bus `org.freedesktop.Notifications` с иконкой
   `proton-mail-web` и кнопками «Открыть в приложении» / «Прочитано»
@@ -33,19 +38,36 @@
   `~/.local/share/...`; атомарная запись, режим `0600`, до 50 писем);
 - CLI-действия для панели [Noctalia](https://github.com/noctalia-dev):
   `--compose`, `--mark-read [<id>]`, `--open-message <id> [--conversation-id <cid>]`,
-  `--refresh-inbox`, `--open`.
+  `--refresh-inbox`, `--open`, `--hide`, `--background`, `--quit`.
 
-## Сборка и установка
+## Установка
 
-Зависимости: `rust` (`cargo`), `webkit2gtk-4.1`, `gtk3` (например, в Arch
-Linux: `pacman -S rust webkit2gtk-4.1 gtk3`).
+Одной строкой (собирает release из последнего релиза и ставит в
+`~/.local/bin`, ярлык и иконки в `~/.local/share`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/code-warlord-dev/proton-mail-web/main/install.sh | bash
+```
+
+Можно задать версию и префикс:
+
+```bash
+VERSION=v0.2.0 PREFIX="$HOME/.local" \
+  curl -fsSL https://raw.githubusercontent.com/code-warlord-dev/proton-mail-web/main/install.sh | bash
+```
+
+Зависимости: `curl`, `tar`, `rust` (`cargo`), `webkit2gtk-4.1`, `gtk3`
+(в Arch Linux: `pacman -S rust pkgconf webkit2gtk-4.1 gtk3`). Скрипт
+попробует доустановить недостающие пакеты через `pacman`/`apt-get`.
+
+### Сборка из исходников
 
 ```bash
 cargo build --release
+./target/release/proton-mail-web --version
 ```
 
-Установка в систему (обычно из скрипта `setup_proton_mail_web.sh` в
-репозитории настроек):
+Ручная установка в систему:
 
 ```bash
 install -Dm755 target/release/proton-mail-web /usr/local/bin/proton-mail-web
@@ -102,6 +124,7 @@ Wayland/X11 и `DBUS_SESSION_BUS_ADDRESS`).
 | `proton-mail-web status [--json]` | состояние runtime и авторизации |
 | `proton-mail-web inbox [--limit N] [--json]` | письма из текущего снимка |
 | `proton-mail-web service status \| start \| stop` | управление фоновым runtime |
+| `proton-mail-web --version` | версия приложения |
 
 ## IPC
 
@@ -161,6 +184,10 @@ $XDG_RUNTIME_DIR/proton-mail/service.sock
 - WebAuthn/аппаратные ключи зависят от версии WebKitGTK и окружения;
   вход по паролю и TOTP работает;
 - уведомления зависят от D-Bus-демона уведомлений (например, Noctalia).
+
+## История изменений
+
+См. [CHANGELOG.md](CHANGELOG.md).
 
 ## Лицензия
 

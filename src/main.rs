@@ -1397,6 +1397,14 @@ fn handle_service_start() {
 
 fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args
+        .first()
+        .map(|arg| arg == "--version" || arg == "-V")
+        .unwrap_or(false)
+    {
+        println!("proton-mail-web {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if raw_args.first().map(String::as_str) == Some("service")
         && raw_args.get(1).map(String::as_str) == Some("start")
     {

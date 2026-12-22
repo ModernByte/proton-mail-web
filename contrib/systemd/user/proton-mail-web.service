@@ -6,7 +6,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/proton-mail-web --background
+ExecStart=%h/.local/bin/proton-mail-web --background
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGTERM
