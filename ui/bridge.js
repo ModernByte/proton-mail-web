@@ -370,21 +370,6 @@
       let unread = Number(inboxCount.Unread) || 0;
       let total = Math.max(Number(inboxCount.Total) || 0, Number(list.Total) || 0, messages.length);
 
-      const categoryIds = ['20', '21', '22', '24', '25', '26'];
-      let categoryUnread = 0;
-      let categoryTotal = 0;
-      categoryIds.forEach((labelId) => {
-        if (countByLabel[labelId]) {
-          categoryUnread += Number(countByLabel[labelId].Unread) || 0;
-          categoryTotal += Number(countByLabel[labelId].Total) || 0;
-        }
-      });
-      if (categoryUnread > unread) {
-        unread = categoryUnread;
-      }
-      if (categoryTotal > total) {
-        total = categoryTotal;
-      }
       const listedUnread = messages.filter((item) => item.unread).length;
       if (unread === 0 && listedUnread > 0) {
         unread = listedUnread;

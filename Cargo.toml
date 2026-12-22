@@ -1,6 +1,6 @@
 [package]
 name = "proton-mail-web"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Proton Mail в отдельном окне (Tauri + WebKitGTK) с системными уведомлениями"
 license = "MIT"
