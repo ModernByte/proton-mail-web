@@ -1,6 +1,35 @@
 (() => {
   'use strict';
 
+  // Proton treats any window.isTauri === true as its own native desktop app
+  // and creates the auth session fork with the native ChildClientID, which
+  // later fails with "Invalid selector" (ProtonMail/WebClients#532).
+  // The wrapper strips Tauri's init scripts and injects this file directly,
+  // so the web client keeps its normal web-mail identity.
+  const host = window.location.hostname.toLowerCase();
+  const isProtonHost =
+    host === 'proton.me' ||
+    host.endsWith('.proton.me') ||
+    host === 'protonmail.com' ||
+    host.endsWith('.protonmail.com');
+
+  if (isProtonHost) {
+    try {
+      Object.defineProperty(window, 'isTauri', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: false,
+      });
+    } catch (_error) {
+      try {
+        window.isTauri = false;
+      } catch (_ignored) {
+        // A non-configurable Tauri marker cannot be overridden from here.
+      }
+    }
+  }
+
   if (window.__protonMailWebBridgeInstalled) {
     return;
   }
@@ -35,6 +64,26 @@
       return window.location.hostname === MAIL_ORIGIN;
     } catch (_error) {
       return false;
+    }
+  }
+
+  function requestUrl(input) {
+    if (typeof input === 'string') {
+      return input;
+    }
+    if (!input) {
+      return '';
+    }
+    if (typeof input.url === 'string') {
+      return input.url;
+    }
+    if (typeof input.href === 'string') {
+      return input.href;
+    }
+    try {
+      return String(input);
+    } catch (_error) {
+      return '';
     }
   }
 
@@ -142,7 +191,7 @@
   if (nativeFetch) {
     window.fetch = function (input, init) {
       try {
-        const url = typeof input === 'string' ? input : input && input.url;
+        const url = requestUrl(input);
         if (isApiUrl(url)) {
           if (init && init.headers) {
             captureAuthHeaders(init.headers);
