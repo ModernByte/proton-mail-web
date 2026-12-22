@@ -17,7 +17,10 @@ use notify_rust::{Hint, Notification, NotificationResponse, Timeout, Urgency};
 use serde_json::{json, Value};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
-use webkit2gtk::{UserContentManagerExt, WebViewExt};
+use webkit2gtk::{
+    UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
+    WebViewExt,
+};
 
 const START_URL: &str = "https://mail.proton.me";
 const BRIDGE_HANDLER: &str = "protonMail";
@@ -612,6 +615,9 @@ fn handle_bridge_message(inner: &Arc<Inner>, message: &Value) {
         "snapshot" => {
             let _ = inner.tx.send(WorkerEvent::Snapshot(message.clone()));
         }
+        "unloading" => {
+            inner.ready.store(false, Ordering::SeqCst);
+        }
         "log" => {
             let text = as_string(message, "message", 400);
             if !text.is_empty() {
@@ -622,12 +628,36 @@ fn handle_bridge_message(inner: &Arc<Inner>, message: &Value) {
     }
 }
 
-fn register_bridge(webview: tauri::webview::PlatformWebview, inner: Arc<Inner>) {
+/// Tauri 2 defines `window.isTauri = true` as a non-configurable property in
+/// its own init script, which runs before any `initialization_script`. Proton
+/// treats that generic marker as its own native desktop client and creates the
+/// auth session fork with a native ChildClientID, breaking login with
+/// "Invalid selector" (ProtonMail/WebClients#532). Remove Tauri's user scripts
+/// and install only the document-start scripts we need, so Proton sees the
+/// normal web client identity.
+fn replace_scripts(manager: &webkit2gtk::UserContentManager, source: &str) {
+    manager.remove_all_scripts();
+    let script = UserScript::new(
+        source,
+        UserContentInjectedFrames::TopFrame,
+        UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    );
+    manager.add_script(&script);
+}
+
+fn register_bridge(
+    webview: tauri::webview::PlatformWebview,
+    inner: Arc<Inner>,
+    start_url: Url,
+) {
     let webview = webview.inner();
     let Some(manager) = webview.user_content_manager() else {
         eprintln!("[proton-mail-web] нет UserContentManager у WebView");
         return;
     };
+    replace_scripts(&manager, include_str!("../ui/bridge.js"));
     if !manager.register_script_message_handler(BRIDGE_HANDLER) {
         eprintln!("[proton-mail-web] не удалось зарегистрировать обработчик {BRIDGE_HANDLER}");
         return;
@@ -644,6 +674,22 @@ fn register_bridge(webview: tauri::webview::PlatformWebview, inner: Arc<Inner>) 
             handle_bridge_message(&inner, &message);
         }
     });
+    webview.load_uri(start_url.as_str());
+}
+
+/// Internal child windows also need Tauri's `isTauri` marker stripped before
+/// the Proton page loads, but they do not get the bridge (as before).
+fn prepare_child_webview(webview: tauri::webview::PlatformWebview, url: Url) {
+    let webview = webview.inner();
+    let Some(manager) = webview.user_content_manager() else {
+        eprintln!("[proton-mail-web] нет UserContentManager у дочернего WebView");
+        return;
+    };
+    replace_scripts(
+        &manager,
+        "try { Object.defineProperty(window, 'isTauri', { configurable: true, enumerable: true, writable: true, value: false }); } catch (_) {}",
+    );
+    webview.load_uri(url.as_str());
 }
 
 fn main() {
@@ -679,15 +725,15 @@ fn main() {
 
             let app_handle = app.handle().clone();
             let start_url: Url = START_URL.parse().expect("valid start url");
+            let blank_url: Url = "about:blank".parse().expect("valid blank url");
 
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start_url))
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(blank_url.clone()))
                 .title("Proton Mail")
                 .inner_size(1280.0, 900.0)
                 .min_inner_size(720.0, 520.0)
                 .data_directory(webkit_dir)
                 .enable_clipboard_access()
                 .zoom_hotkeys_enabled(true)
-                .initialization_script(include_str!("../ui/bridge.js"))
                 .on_navigation(|url| {
                     if is_internal(url) {
                         true
@@ -702,14 +748,27 @@ fn main() {
                         return NewWindowResponse::Deny;
                     }
                     let label = format!("mail-{}", NEW_WINDOW_SEQ.fetch_add(1, Ordering::Relaxed));
-                    match WebviewWindowBuilder::new(&app_handle, label, WebviewUrl::External(url))
-                        .window_features(features)
-                        .title("Proton Mail")
-                        .inner_size(1000.0, 760.0)
-                        .enable_clipboard_access()
-                        .build()
+                    match WebviewWindowBuilder::new(
+                        &app_handle,
+                        label,
+                        WebviewUrl::External(blank_url.clone()),
+                    )
+                    .window_features(features)
+                    .title("Proton Mail")
+                    .inner_size(1000.0, 760.0)
+                    .enable_clipboard_access()
+                    .build()
                     {
-                        Ok(window) => NewWindowResponse::Create { window },
+                        Ok(window) => {
+                            let child_url = url;
+                            if window
+                                .with_webview(move |platform| prepare_child_webview(platform, child_url))
+                                .is_err()
+                            {
+                                eprintln!("[proton-mail-web] не удалось подготовить дочерний WebView");
+                            }
+                            NewWindowResponse::Create { window }
+                        }
                         Err(_) => NewWindowResponse::Deny,
                     }
                 })
@@ -726,8 +785,9 @@ fn main() {
                 .build()?;
 
             let inner_for_bridge = inner.clone();
+            let start_url_for_bridge = start_url;
             window.with_webview(move |platform| {
-                register_bridge(platform, inner_for_bridge);
+                register_bridge(platform, inner_for_bridge, start_url_for_bridge);
             })?;
 
             let initial = parse_cli_args(std::env::args().skip(1));

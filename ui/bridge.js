@@ -1,6 +1,35 @@
 (() => {
   'use strict';
 
+  // Proton treats any window.isTauri === true as its own native desktop app
+  // and creates the auth session fork with the native ChildClientID, which
+  // later fails with "Invalid selector" (ProtonMail/WebClients#532).
+  // The wrapper strips Tauri's init scripts and injects this file directly,
+  // so the web client keeps its normal web-mail identity.
+  const host = window.location.hostname.toLowerCase();
+  const isProtonHost =
+    host === 'proton.me' ||
+    host.endsWith('.proton.me') ||
+    host === 'protonmail.com' ||
+    host.endsWith('.protonmail.com');
+
+  if (isProtonHost) {
+    try {
+      Object.defineProperty(window, 'isTauri', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: false,
+      });
+    } catch (_error) {
+      try {
+        window.isTauri = false;
+      } catch (_ignored) {
+        // A non-configurable Tauri marker cannot be overridden from here.
+      }
+    }
+  }
+
   if (window.__protonMailWebBridgeInstalled) {
     return;
   }

@@ -9,8 +9,12 @@
 ## Возможности
 
 - отдельное окно с собственным профилем WebKitGTK
-  (`~/.local/share/dev.modernbyte.protonmail/webkit/`) — сессия Proton
-  сохраняется между запусками;
+  (`$XDG_DATA_HOME/dev.modernbyte.protonmail/webkit/`, по умолчанию
+  `~/.local/share/...`) — сессия Proton сохраняется между запусками;
+- обёртка не выставляет `window.isTauri`, чтобы Proton не принимал
+  сторонний Tauri-WebView за нативный десктоп-клиент и не ломал вход
+  ошибкой `Invalid selector` (workaround для
+  [ProtonMail/WebClients#532](https://github.com/ProtonMail/WebClients/issues/532));
 - внутренние домены Proton (`*.proton.me`, `*.protonmail.com` и др.)
   открываются в окне, внешние ссылки — в системном браузере через `xdg-open`;
 - вложения скачиваются в `~/Downloads` (или `$XDG_DOWNLOAD_DIR`) с
@@ -22,8 +26,8 @@
   `proton-mail-web` и кнопками «Открыть в приложении» / «Прочитано»
   (клик по телу уведомления тоже открывает письмо);
 - снимок входящих для сторонних панелей:
-  `~/.local/share/dev.modernbyte.protonmail/inbox.json` (атомарная запись,
-  режим `0600`, до 50 писем);
+  `$XDG_DATA_HOME/dev.modernbyte.protonmail/inbox.json` (по умолчанию
+  `~/.local/share/...`; атомарная запись, режим `0600`, до 50 писем);
 - CLI-действия для панели [Noctalia](https://github.com/noctalia-dev):
   `--compose`, `--mark-read [<id>]`, `--open-message <id> [--conversation-id <cid>]`,
   `--refresh-inbox`, `--open`.
@@ -66,7 +70,8 @@ install -Dm644 icons/proton-mail.svg \
 
 ## Снимок входящих
 
-Файл `~/.local/share/dev.modernbyte.protonmail/inbox.json`:
+Файл `$XDG_DATA_HOME/dev.modernbyte.protonmail/inbox.json` (по умолчанию
+`~/.local/share/dev.modernbyte.protonmail/inbox.json`):
 
 ```json
 {
