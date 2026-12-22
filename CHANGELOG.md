@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.5 — 2026-12-22
+
+### Fixed
+- opening a message now uses unencoded Proton IDs in the route path,
+  matching the web client and opening the selected message;
+- `"Mark as read"` now recognizes successful batch responses
+  (`Responses[].Response.Code = 1000`) even when the outer API envelope has
+  `Code = 1001`, and refreshes the inbox snapshot.
+
 ## 0.2.4 — 2026-12-22
 
 ### Added

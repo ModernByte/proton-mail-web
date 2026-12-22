@@ -56,7 +56,7 @@ Use a specific version or prefix if needed:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ModernByte/proton-mail-web/main/install.sh \
-  | VERSION=v0.2.4 PREFIX="$HOME/.local" bash
+  | VERSION=v0.2.5 PREFIX="$HOME/.local" bash
 ```
 
 Requirements: `curl`, `tar`, `rust` (`cargo`), `webkit2gtk-4.1`, and `gtk3`

@@ -242,6 +242,16 @@
     // XMLHttpRequest may be non-writable in exotic contexts.
   }
 
+  function batchResponsesSucceeded(data) {
+    if (!data || !Array.isArray(data.Responses) || data.Responses.length === 0) {
+      return false;
+    }
+    return data.Responses.every((entry) => {
+      const code = entry && entry.Response && Number(entry.Response.Code);
+      return code === 1000 || code === 2501;
+    });
+  }
+
   function parseApiError(status, data, message) {
     if (status === 401 || status === 403 || (data && (data.Code === 401 || data.Code === 40100))) {
       return new Error('AUTH');
@@ -276,7 +286,7 @@
     if (!response.ok) {
       throw parseApiError(response.status, data);
     }
-    if (data && typeof data.Code === 'number' && data.Code !== 1000) {
+    if (data && typeof data.Code === 'number' && data.Code !== 1000 && !batchResponsesSucceeded(data)) {
       throw parseApiError(response.status, data, 'API ' + data.Code + (data.Error ? ': ' + data.Error : ''));
     }
     return data || {};
@@ -476,9 +486,9 @@
       prefix = match[0];
     }
     const elementId = viewMode === 1 ? id : conversation;
-    const parts = [encodeURIComponent(elementId)];
+    const parts = [String(elementId)];
     if (elementId !== id) {
-      parts.push(encodeURIComponent(id));
+      parts.push(String(id));
     }
     return prefix + '/inbox/' + parts.join('/');
   }
