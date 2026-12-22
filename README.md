@@ -85,8 +85,9 @@ Wayland/X11 и `DBUS_SESSION_BUS_ADDRESS`).
 
 ## CLI
 
-Команды можно вызывать и при уже запущенном приложении — они передаются в
-существующее окно через single-instance:
+Команды можно вызывать и при уже запущенном приложении: если runtime
+запущен, CLI отправляет запрос в локальный Unix-сокет; если нет — для
+совместимости запускает приложение с нужным действием.
 
 | Команда | Действие |
 |---|---|
@@ -98,6 +99,30 @@ Wayland/X11 и `DBUS_SESSION_BUS_ADDRESS`).
 | `proton-mail-web --mark-read [<id>]` | отметить письмо прочитанным (без id — все непрочитанные входящие) |
 | `proton-mail-web --open-message <id> [--conversation-id <cid>]` | открыть письмо |
 | `proton-mail-web --refresh-inbox` | обновить снимок входящих |
+| `proton-mail-web status [--json]` | состояние runtime и авторизации |
+| `proton-mail-web inbox [--limit N] [--json]` | письма из текущего снимка |
+| `proton-mail-web service status \| start \| stop` | управление фоновым runtime |
+
+## IPC
+
+Runtime слушает локальный Unix-сокет:
+
+```
+$XDG_RUNTIME_DIR/proton-mail/service.sock
+```
+
+Каталог имеет права `0700`, сокет — `0600`. Протокол — JSON Lines,
+версия `1`:
+
+```json
+{"version":1,"id":"request-1","method":"service.status","params":{}}
+{"version":1,"id":"request-1","ok":true,"data":{...},"error":null}
+```
+
+Методы: `service.status`, `service.shutdown`, `inbox.get`, `inbox.refresh`,
+`message.markRead`, `message.open`, `message.compose`, `app.show`,
+`app.hide`. Ошибки возвращаются в `error.code`/`error.message`
+(`INVALID_REQUEST`, `UNSUPPORTED_PROTOCOL_VERSION`, `SERVICE_UNAVAILABLE`).
 
 ## Снимок входящих
 
