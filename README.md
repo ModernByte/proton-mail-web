@@ -52,8 +52,8 @@ curl -fsSL https://raw.githubusercontent.com/code-warlord-dev/proton-mail-web/ma
 Можно задать версию и префикс:
 
 ```bash
-VERSION=v0.2.0 PREFIX="$HOME/.local" \
-  curl -fsSL https://raw.githubusercontent.com/code-warlord-dev/proton-mail-web/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/code-warlord-dev/proton-mail-web/main/install.sh \
+  | VERSION=v0.2.1 PREFIX="$HOME/.local" bash
 ```
 
 Зависимости: `curl`, `tar`, `rust` (`cargo`), `webkit2gtk-4.1`, `gtk3`
