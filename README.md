@@ -1,0 +1,106 @@
+# Proton Mail Web
+
+Бесплатная нативная обёртка веб-версии [Proton Mail](https://mail.proton.me)
+на Tauri 2 + системный WebKitGTK (без Chromium/Electron). Вместо платного
+официального десктоп-клиента Proton Mail для Linux открывает веб-клиент в
+отдельном окне со своим профилем, системными уведомлениями, снимком входящих
+для панели Noctalia и CLI-действиями.
+
+## Возможности
+
+- отдельное окно с собственным профилем WebKitGTK
+  (`~/.local/share/dev.modernbyte.protonmail/webkit/`) — сессия Proton
+  сохраняется между запусками;
+- внутренние домены Proton (`*.proton.me`, `*.protonmail.com` и др.)
+  открываются в окне, внешние ссылки — в системном браузере через `xdg-open`;
+- вложения скачиваются в `~/Downloads` (или `$XDG_DOWNLOAD_DIR`) с
+  автоматическим суффиксом ` (1)`, ` (2)` при совпадении имён;
+- один экземпляр (`tauri-plugin-single-instance`): повторный запуск
+  поднимает и фокусирует существующее окно;
+- перехват `window.Notification` из веб-клиента и показ системных
+  уведомлений через D-Bus `org.freedesktop.Notifications` с иконкой
+  `proton-mail-web` и кнопками «Открыть в приложении» / «Прочитано»
+  (клик по телу уведомления тоже открывает письмо);
+- снимок входящих для сторонних панелей:
+  `~/.local/share/dev.modernbyte.protonmail/inbox.json` (атомарная запись,
+  режим `0600`, до 50 писем);
+- CLI-действия для панели [Noctalia](https://github.com/noctalia-dev):
+  `--compose`, `--mark-read [<id>]`, `--open-message <id> [--conversation-id <cid>]`,
+  `--refresh-inbox`, `--open`.
+
+## Сборка и установка
+
+Зависимости: `rust` (`cargo`), `webkit2gtk-4.1`, `gtk3` (например, в Arch
+Linux: `pacman -S rust webkit2gtk-4.1 gtk3`).
+
+```bash
+cargo build --release
+```
+
+Установка в систему (обычно из скрипта `setup_proton_mail_web.sh` в
+репозитории настроек):
+
+```bash
+install -Dm755 target/release/proton-mail-web /usr/local/bin/proton-mail-web
+install -Dm644 proton-mail-web.desktop \
+  /usr/share/applications/proton-mail-web.desktop
+install -Dm644 icons/proton-mail.svg \
+  /usr/share/icons/hicolor/scalable/apps/proton-mail-web.svg
+```
+
+Запуск: `proton-mail-web` или пункт «Proton Mail» в меню приложений. Первый
+запуск открывает страницу входа Proton; после входа сессия сохраняется.
+
+## CLI
+
+Команды можно вызывать и при уже запущенном приложении — они передаются в
+существующее окно через single-instance:
+
+| Команда | Действие |
+|---|---|
+| `proton-mail-web --open` | показать и сфокусировать окно |
+| `proton-mail-web --compose` | открыть форму нового письма |
+| `proton-mail-web --mark-read [<id>]` | отметить письмо прочитанным (без id — все непрочитанные входящие) |
+| `proton-mail-web --open-message <id> [--conversation-id <cid>]` | открыть письмо |
+| `proton-mail-web --refresh-inbox` | обновить снимок входящих |
+
+## Снимок входящих
+
+Файл `~/.local/share/dev.modernbyte.protonmail/inbox.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "updatedAt": 1766390400000,
+  "connected": true,
+  "unreadCount": 2,
+  "totalCount": 48,
+  "messages": [
+    {
+      "id": "message-id",
+      "conversationId": "conversation-id",
+      "sender": "Отправитель",
+      "senderEmail": "sender@example.com",
+      "subject": "Тема письма",
+      "unread": true,
+      "time": 1766390000000
+    }
+  ]
+}
+```
+
+Обновляется после входа в аккаунт каждые 20 секунд, при фокусе/возврате на
+вкладку и после действий (`--refresh-inbox`, отметка о прочтении). В поле
+`error` может появляться `"auth"`, если сессия Proton истекла.
+
+## Ограничения
+
+- офлайн-режим Proton (service worker) в WebKitGTK может быть недоступен;
+- `mailto:` обёртка не регистрирует;
+- WebAuthn/аппаратные ключи зависят от версии WebKitGTK и окружения;
+  вход по паролю и TOTP работает;
+- уведомления зависят от D-Bus-демона уведомлений (например, Noctalia).
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE).

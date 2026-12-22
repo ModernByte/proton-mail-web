@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Proton Mail",
+  "version": "0.1.0",
+  "identifier": "dev.modernbyte.protonmail",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb"],
+    "category": "Network",
+    "shortDescription": "Proton Mail web wrapper",
+    "longDescription": "Proton Mail в отдельном окне на Tauri/WebKitGTK: веб-клиент без браузерных вкладок, со своим профилем и загрузкой вложений.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/256x256.png",
+      "icons/icon.png"
+    ]
+  }
+}

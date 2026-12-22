@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Proton Mail
+GenericName=Почта
+Comment=Proton Mail в отдельном окне (Tauri/WebKitGTK)
+Exec=/usr/local/bin/proton-mail-web %U
+Icon=proton-mail-web
+Terminal=false
+StartupNotify=true
+Categories=Network;Email;
+StartupWMClass=proton-mail-web
