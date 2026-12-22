@@ -58,6 +58,31 @@ install -Dm644 icons/proton-mail.svg \
 Запуск: `proton-mail-web` или пункт «Proton Mail» в меню приложений. Первый
 запуск открывает страницу входа Proton; после входа сессия сохраняется.
 
+### Фоновый runtime и systemd --user
+
+Обёртку можно запускать как пользовательский сервис без видимого окна:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp contrib/systemd/user/proton-mail-web.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now proton-mail-web.service
+```
+
+Управление:
+
+```bash
+systemctl --user status proton-mail-web
+systemctl --user restart proton-mail-web
+journalctl --user -u proton-mail-web -f
+proton-mail-web --open    # показать окно
+proton-mail-web --hide    # скрыть окно
+proton-mail-web --quit    # штатно остановить runtime
+```
+
+Сервис должен запускаться в графической сессии (WebKitGTK требуется рабочий
+Wayland/X11 и `DBUS_SESSION_BUS_ADDRESS`).
+
 ## CLI
 
 Команды можно вызывать и при уже запущенном приложении — они передаются в
@@ -66,7 +91,9 @@ install -Dm644 icons/proton-mail.svg \
 | Команда | Действие |
 |---|---|
 | `proton-mail-web --open` | показать и сфокусировать окно |
+| `proton-mail-web --hide` | скрыть окно, оставив runtime работать |
 | `proton-mail-web --background` | запустить без видимого окна (фоновый runtime) |
+| `proton-mail-web --quit` | штатно завершить фоновый runtime |
 | `proton-mail-web --compose` | открыть форму нового письма |
 | `proton-mail-web --mark-read [<id>]` | отметить письмо прочитанным (без id — все непрочитанные входящие) |
 | `proton-mail-web --open-message <id> [--conversation-id <cid>]` | открыть письмо |
