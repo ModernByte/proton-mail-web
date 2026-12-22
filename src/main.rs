@@ -2,15 +2,16 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use javascriptcore::ValueExt;
 use notify_rust::{Hint, Notification, NotificationResponse, Timeout, Urgency};
@@ -223,6 +224,8 @@ struct Inner {
     /// clientId из JS → D-Bus id уведомления.
     notifications: Mutex<HashMap<String, u32>>,
     snapshot_path: PathBuf,
+    last_snapshot: Mutex<Option<Value>>,
+    started_at: i64,
 }
 
 fn now_ms() -> i64 {
@@ -638,6 +641,10 @@ fn handle_bridge_message(inner: &Arc<Inner>, message: &Value) {
             }
         }
         "snapshot" => {
+            let snapshot = sanitize_snapshot(message);
+            if let Ok(mut guard) = inner.last_snapshot.lock() {
+                *guard = Some(snapshot);
+            }
             let _ = inner.tx.send(WorkerEvent::Snapshot(message.clone()));
         }
         "unloading" => {
@@ -717,7 +724,691 @@ fn prepare_child_webview(webview: tauri::webview::PlatformWebview, url: Url) {
     webview.load_uri(url.as_str());
 }
 
+// ── Локальный IPC (Unix Domain Socket, JSON Lines) ──────────────────────────
+
+fn runtime_socket_path() -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!(
+                "proton-mail-{}",
+                std::env::var("USER").unwrap_or_else(|_| "user".to_string())
+            ))
+        });
+    base.join("proton-mail").join("service.sock")
+}
+
+fn ipc_response(id: Value, ok: bool, data: Value, error: Value) -> Value {
+    json!({
+        "version": 1,
+        "id": id,
+        "ok": ok,
+        "data": data,
+        "error": error,
+    })
+}
+
+fn ipc_error(id: Value, code: &str, message: &str) -> Value {
+    ipc_response(
+        id,
+        false,
+        Value::Null,
+        json!({"code": code, "message": message}),
+    )
+}
+
+fn default_snapshot() -> Value {
+    json!({
+        "schemaVersion": 1,
+        "updatedAt": 0,
+        "connected": false,
+        "unreadCount": 0,
+        "totalCount": 0,
+        "messages": [],
+    })
+}
+
+fn current_snapshot(inner: &Arc<Inner>) -> Value {
+    inner
+        .last_snapshot
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .unwrap_or_else(default_snapshot)
+}
+
+fn service_status(inner: &Arc<Inner>) -> Value {
+    let snapshot = current_snapshot(inner);
+    let connected = snapshot
+        .get("connected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let error = snapshot
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let ready = inner.ready.load(Ordering::SeqCst);
+    let authentication = if connected {
+        "authenticated"
+    } else if error == "auth" {
+        "auth_required"
+    } else if ready {
+        "unknown"
+    } else {
+        "checking"
+    };
+    let gui_visible = inner
+        .app
+        .get_webview_window("main")
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false);
+    json!({
+        "service": "running",
+        "ready": ready,
+        "authentication": authentication,
+        "connected": connected,
+        "guiVisible": gui_visible,
+        "unreadCount": snapshot.get("unreadCount").cloned().unwrap_or(json!(0)),
+        "totalCount": snapshot.get("totalCount").cloned().unwrap_or(json!(0)),
+        "updatedAt": snapshot.get("updatedAt").cloned().unwrap_or(json!(0)),
+        "error": if error.is_empty() { Value::Null } else { json!(error) },
+        "uptimeMs": now_ms().saturating_sub(inner.started_at),
+    })
+}
+
+fn ipc_required_id(params: &Value, key: &str) -> Result<String, (&'static str, String)> {
+    let value = params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if value.is_empty() {
+        return Err(("INVALID_REQUEST", format!("{key} is required")));
+    }
+    if value.len() > 1024 || value.chars().any(|ch| ch.is_control()) {
+        return Err(("INVALID_REQUEST", format!("{key} is invalid")));
+    }
+    Ok(value.to_string())
+}
+
+fn dispatch_ipc_method(
+    inner: &Arc<Inner>,
+    method: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    match method {
+        "service.status" => Ok(service_status(inner)),
+        "service.shutdown" => {
+            let app = inner.app.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(150));
+                let _ = fs::remove_file(runtime_socket_path());
+                app.exit(0);
+            });
+            Ok(json!({"stopping": true}))
+        }
+        "inbox.get" => {
+            let limit = match params.get("limit") {
+                None | Some(Value::Null) => MAX_SNAPSHOT_MESSAGES,
+                Some(value) => match value.as_u64() {
+                    Some(limit) => limit.clamp(1, MAX_SNAPSHOT_MESSAGES as u64) as usize,
+                    None => {
+                        return Err((
+                            "INVALID_REQUEST",
+                            "limit must be a positive integer".to_string(),
+                        ))
+                    }
+                },
+            };
+            let mut snapshot = current_snapshot(inner);
+            if let Some(messages) = snapshot.get_mut("messages").and_then(Value::as_array_mut) {
+                messages.truncate(limit);
+            }
+            Ok(snapshot)
+        }
+        "inbox.refresh" => {
+            dispatch_cli(
+                inner,
+                ParsedCli {
+                    actions: vec![CliAction::RefreshInbox],
+                    ..Default::default()
+                },
+            );
+            Ok(json!({"queued": true}))
+        }
+        "message.markRead" => {
+            let id = match params
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                Some(value)
+                    if value.len() <= 1024 && !value.chars().any(|ch| ch.is_control()) =>
+                {
+                    value.to_string()
+                }
+                Some(_) => return Err(("INVALID_REQUEST", "id is invalid".to_string())),
+                None => "__grouped__".to_string(),
+            };
+            dispatch_cli(
+                inner,
+                ParsedCli {
+                    actions: vec![CliAction::MarkRead(id.clone())],
+                    ..Default::default()
+                },
+            );
+            Ok(json!({"queued": true, "id": id}))
+        }
+        "message.open" => {
+            let id = ipc_required_id(params, "id")?;
+            let conversation_id = match params
+                .get("conversationId")
+                .or_else(|| params.get("conversation_id"))
+            {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) => {
+                    let value = text.trim();
+                    if value.is_empty() {
+                        None
+                    } else if value.len() > 1024 || value.chars().any(|ch| ch.is_control()) {
+                        return Err(("INVALID_REQUEST", "conversationId is invalid".to_string()));
+                    } else {
+                        Some(value.to_string())
+                    }
+                }
+                Some(_) => {
+                    return Err((
+                        "INVALID_REQUEST",
+                        "conversationId must be a string".to_string(),
+                    ))
+                }
+            };
+            dispatch_cli(
+                inner,
+                ParsedCli {
+                    actions: vec![CliAction::OpenMessage { id, conversation_id }],
+                    focus: true,
+                    ..Default::default()
+                },
+            );
+            Ok(json!({"queued": true}))
+        }
+        "message.compose" => {
+            dispatch_cli(
+                inner,
+                ParsedCli {
+                    actions: vec![CliAction::Compose],
+                    focus: true,
+                    ..Default::default()
+                },
+            );
+            Ok(json!({"queued": true}))
+        }
+        "app.show" => {
+            focus_main_window(&inner.app);
+            Ok(json!({"visible": true}))
+        }
+        "app.hide" => {
+            hide_main_window(&inner.app);
+            Ok(json!({"visible": false}))
+        }
+        _ => Err(("INVALID_REQUEST", format!("Unknown method: {method}"))),
+    }
+}
+
+fn process_ipc_request(inner: &Arc<Inner>, request: &Value) -> Value {
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    if request.get("version").and_then(Value::as_i64) != Some(1) {
+        return ipc_error(
+            id,
+            "UNSUPPORTED_PROTOCOL_VERSION",
+            "Only protocol version 1 is supported",
+        );
+    }
+    let Some(method) = request.get("method").and_then(Value::as_str) else {
+        return ipc_error(id, "INVALID_REQUEST", "Missing method");
+    };
+    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    if !params.is_object() {
+        return ipc_error(id, "INVALID_REQUEST", "params must be an object");
+    }
+    match dispatch_ipc_method(inner, method, &params) {
+        Ok(data) => ipc_response(id, true, data, Value::Null),
+        Err((code, message)) => ipc_error(id, code, &message),
+    }
+}
+
+fn handle_ipc_connection(inner: Arc<Inner>, stream: UnixStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let Ok(reader_stream) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(reader_stream);
+    let mut writer = stream;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let response = match serde_json::from_str::<Value>(line.trim()) {
+            Ok(request) => process_ipc_request(&inner, &request),
+            Err(error) => ipc_error(
+                Value::Null,
+                "INVALID_REQUEST",
+                &format!("Invalid JSON: {error}"),
+            ),
+        };
+        let Ok(mut bytes) = serde_json::to_vec(&response) else {
+            break;
+        };
+        bytes.push(b'\n');
+        if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
+            break;
+        }
+    }
+}
+
+fn spawn_ipc_server(inner: Arc<Inner>) {
+    let _ = thread::Builder::new()
+        .name("proton-mail-ipc".into())
+        .spawn(move || {
+            let socket_path = runtime_socket_path();
+            if let Some(dir) = socket_path.parent() {
+                if let Err(error) = fs::create_dir_all(dir) {
+                    eprintln!(
+                        "[proton-mail-web] IPC: не удалось создать каталог {}: {error}",
+                        dir.display()
+                    );
+                    return;
+                }
+                if let Err(error) = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)) {
+                    eprintln!(
+                        "[proton-mail-web] IPC: не удалось выставить права на {}: {error}",
+                        dir.display()
+                    );
+                    return;
+                }
+            }
+            if let Ok(metadata) = fs::symlink_metadata(&socket_path) {
+                if !metadata.file_type().is_socket() {
+                    eprintln!(
+                        "[proton-mail-web] IPC: {} существует и не является сокетом",
+                        socket_path.display()
+                    );
+                    return;
+                }
+                match UnixStream::connect(&socket_path) {
+                    Ok(_) => {
+                        eprintln!(
+                            "[proton-mail-web] IPC: активный runtime уже слушает {}",
+                            socket_path.display()
+                        );
+                        return;
+                    }
+                    Err(_) => {
+                        let _ = fs::remove_file(&socket_path);
+                    }
+                }
+            }
+            let listener = match UnixListener::bind(&socket_path) {
+                Ok(listener) => listener,
+                Err(error) => {
+                    eprintln!(
+                        "[proton-mail-web] IPC: bind {}: {error}",
+                        socket_path.display()
+                    );
+                    return;
+                }
+            };
+            if let Err(error) = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600)) {
+                eprintln!("[proton-mail-web] IPC: chmod socket: {error}");
+                return;
+            }
+            eprintln!("[proton-mail-web] IPC listening on {}", socket_path.display());
+            for connection in listener.incoming() {
+                match connection {
+                    Ok(stream) => {
+                        let inner = inner.clone();
+                        let _ = thread::Builder::new()
+                            .name("proton-mail-ipc-conn".into())
+                            .spawn(move || handle_ipc_connection(inner, stream));
+                    }
+                    Err(error) => eprintln!("[proton-mail-web] IPC accept: {error}"),
+                }
+            }
+        });
+}
+
+fn send_ipc_request(method: &str, params: Value) -> std::io::Result<Value> {
+    let mut stream = UnixStream::connect(runtime_socket_path())?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let request = json!({
+        "version": 1,
+        "id": format!("cli-{}", std::process::id()),
+        "method": method,
+        "params": params,
+    });
+    let mut payload = serde_json::to_vec(&request).map_err(std::io::Error::other)?;
+    payload.push(b'\n');
+    stream.write_all(&payload)?;
+    stream.flush()?;
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    if line.trim().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "empty IPC response",
+        ));
+    }
+    serde_json::from_str(&line).map_err(std::io::Error::other)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CliOutput {
+    Silent,
+    Json,
+    Human,
+}
+
+struct CliIpcPlan {
+    requests: Vec<(String, Value)>,
+    output: CliOutput,
+    fallback_launch: bool,
+}
+
+fn plan_cli_ipc(args: &[String]) -> Option<CliIpcPlan> {
+    if args.is_empty() || args.iter().any(|arg| arg == "--background") {
+        return None;
+    }
+    let json_output = args.iter().any(|arg| arg == "--json");
+    let output = if json_output {
+        CliOutput::Json
+    } else {
+        CliOutput::Human
+    };
+    match args[0].as_str() {
+        "status" => {
+            return Some(CliIpcPlan {
+                requests: vec![("service.status".to_string(), json!({}))],
+                output,
+                fallback_launch: false,
+            })
+        }
+        "inbox" => {
+            let mut params = json!({});
+            if let Some(index) = args.iter().position(|arg| arg == "--limit") {
+                if let Some(limit) = args.get(index + 1).and_then(|value| value.parse::<u64>().ok())
+                {
+                    params = json!({"limit": limit});
+                }
+            }
+            return Some(CliIpcPlan {
+                requests: vec![("inbox.get".to_string(), params)],
+                output,
+                fallback_launch: false,
+            });
+        }
+        "service" => {
+            return match args.get(1).map(String::as_str) {
+                Some("status") => Some(CliIpcPlan {
+                    requests: vec![("service.status".to_string(), json!({}))],
+                    output,
+                    fallback_launch: false,
+                }),
+                Some("stop") | Some("shutdown") => Some(CliIpcPlan {
+                    requests: vec![("service.shutdown".to_string(), json!({}))],
+                    output: CliOutput::Silent,
+                    fallback_launch: false,
+                }),
+                _ => None,
+            };
+        }
+        _ => {}
+    }
+
+    let parsed = parse_cli_args(args.iter().cloned());
+    if parsed.quit {
+        return Some(CliIpcPlan {
+            requests: vec![("service.shutdown".to_string(), json!({}))],
+            output: CliOutput::Silent,
+            fallback_launch: false,
+        });
+    }
+    let has_actions = !parsed.actions.is_empty();
+    let mut requests = Vec::new();
+    for action in parsed.actions {
+        match action {
+            CliAction::Compose => requests.push(("message.compose".to_string(), json!({}))),
+            CliAction::MarkRead(id) => {
+                requests.push(("message.markRead".to_string(), json!({"id": id})))
+            }
+            CliAction::OpenMessage { id, conversation_id } => requests.push((
+                "message.open".to_string(),
+                json!({
+                    "id": id,
+                    "conversationId": conversation_id.unwrap_or_default(),
+                }),
+            )),
+            CliAction::RefreshInbox => {
+                requests.push(("inbox.refresh".to_string(), json!({})))
+            }
+        }
+    }
+    if parsed.hide {
+        requests.push(("app.hide".to_string(), json!({})));
+    }
+    if requests.is_empty() && parsed.focus {
+        requests.push(("app.show".to_string(), json!({})));
+    }
+    if requests.is_empty() {
+        return None;
+    }
+    let fallback_launch = has_actions || (parsed.focus && !parsed.hide);
+    Some(CliIpcPlan {
+        requests,
+        output: CliOutput::Silent,
+        fallback_launch,
+    })
+}
+
+fn format_ipc_error(response: &Value) -> String {
+    let null = Value::Null;
+    let error = response.get("error").unwrap_or(&null);
+    let code = error.get("code").and_then(Value::as_str).unwrap_or("");
+    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+    if code.is_empty() {
+        if message.is_empty() {
+            "unknown error".to_string()
+        } else {
+            message.to_string()
+        }
+    } else if message.is_empty() {
+        code.to_string()
+    } else {
+        format!("{code}: {message}")
+    }
+}
+
+fn emit_ipc_response(output: CliOutput, method: &str, response: &Value) {
+    let ok = response.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    match output {
+        CliOutput::Json => {
+            if let Ok(text) = serde_json::to_string(response) {
+                println!("{text}");
+            }
+        }
+        CliOutput::Silent => {
+            if !ok {
+                eprintln!("proton-mail-web: {}", format_ipc_error(response));
+            }
+        }
+        CliOutput::Human => {
+            if !ok {
+                eprintln!("proton-mail-web: {}", format_ipc_error(response));
+                return;
+            }
+            let null = Value::Null;
+            let data = response.get("data").unwrap_or(&null);
+            match method {
+                "service.status" => {
+                    println!(
+                        "service: {}",
+                        data.get("service").and_then(Value::as_str).unwrap_or("unknown")
+                    );
+                    println!(
+                        "authentication: {}",
+                        data.get("authentication")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown")
+                    );
+                    println!(
+                        "connected: {}",
+                        data.get("connected").and_then(Value::as_bool).unwrap_or(false)
+                    );
+                    println!(
+                        "guiVisible: {}",
+                        data.get("guiVisible").and_then(Value::as_bool).unwrap_or(false)
+                    );
+                    println!(
+                        "unread: {} / total: {}",
+                        data.get("unreadCount").and_then(Value::as_u64).unwrap_or(0),
+                        data.get("totalCount").and_then(Value::as_u64).unwrap_or(0)
+                    );
+                }
+                "inbox.get" => {
+                    let unread = data.get("unreadCount").and_then(Value::as_u64).unwrap_or(0);
+                    let total = data.get("totalCount").and_then(Value::as_u64).unwrap_or(0);
+                    println!("unread: {unread}, total: {total}");
+                    if let Some(messages) = data.get("messages").and_then(Value::as_array) {
+                        for message in messages {
+                            let mark = if message
+                                .get("unread")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false)
+                            {
+                                "*"
+                            } else {
+                                " "
+                            };
+                            let sender = message
+                                .get("sender")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let subject = message
+                                .get("subject")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            println!("{mark} {sender} — {subject}");
+                        }
+                    }
+                }
+                _ => println!("ok"),
+            }
+        }
+    }
+}
+
+fn run_cli_ipc(plan: CliIpcPlan) -> Option<bool> {
+    let mut all_ok = true;
+    let mut handled_any = false;
+    for (method, params) in plan.requests {
+        match send_ipc_request(&method, params) {
+            Ok(response) => {
+                handled_any = true;
+                let ok = response.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                if !ok {
+                    all_ok = false;
+                }
+                emit_ipc_response(plan.output, &method, &response);
+            }
+            Err(error) => {
+                if plan.fallback_launch && !handled_any {
+                    return None;
+                }
+                let response = ipc_error(
+                    Value::Null,
+                    "SERVICE_UNAVAILABLE",
+                    &format!("Runtime unavailable: {error}"),
+                );
+                emit_ipc_response(plan.output, &method, &response);
+                all_ok = false;
+                break;
+            }
+        }
+    }
+    Some(all_ok)
+}
+
+fn handle_service_start() {
+    let socket = runtime_socket_path();
+    if UnixStream::connect(&socket).is_ok() {
+        println!("proton-mail-web: runtime already running");
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        eprintln!("proton-mail-web: не удалось определить путь к бинарнику");
+        std::process::exit(1);
+    };
+    let spawned = Command::new("setsid")
+        .arg("-f")
+        .arg(&exe)
+        .arg("--background")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .or_else(|_| {
+            Command::new(&exe)
+                .arg("--background")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        });
+    match spawned {
+        Ok(_) => {
+            for _ in 0..50 {
+                if UnixStream::connect(&socket).is_ok() {
+                    println!("proton-mail-web: runtime started");
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            eprintln!("proton-mail-web: runtime did not open IPC socket in time");
+            std::process::exit(1);
+        }
+        Err(error) => {
+            eprintln!("proton-mail-web: failed to start runtime: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn main() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.first().map(String::as_str) == Some("service")
+        && raw_args.get(1).map(String::as_str) == Some("start")
+    {
+        handle_service_start();
+        return;
+    }
+    if let Some(plan) = plan_cli_ipc(&raw_args) {
+        if let Some(ok) = run_cli_ipc(plan) {
+            std::process::exit(if ok { 0 } else { 1 });
+        }
+    }
+
     let (tx, rx) = mpsc::channel::<WorkerEvent>();
 
     tauri::Builder::default()
@@ -749,6 +1440,8 @@ fn main() {
                 pending: Mutex::new(VecDeque::new()),
                 notifications: Mutex::new(HashMap::new()),
                 snapshot_path: data_dir.join("inbox.json"),
+                last_snapshot: Mutex::new(None),
+                started_at: now_ms(),
             });
             spawn_worker(rx, inner.clone());
             app.manage(inner.clone());
@@ -831,6 +1524,8 @@ fn main() {
             window.with_webview(move |platform| {
                 register_bridge(platform, inner_for_bridge, start_url_for_bridge);
             })?;
+
+            spawn_ipc_server(inner.clone());
 
             if !initial.actions.is_empty() || initial.focus || initial.hide || initial.quit {
                 dispatch_cli(&inner, initial);
